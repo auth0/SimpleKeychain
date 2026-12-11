@@ -27,7 +27,7 @@ jobs:
         needs: authorize # Require approval before running on forked pull requests
         name: Test on ${{ matrix.platform.os }} using Xcode ${{ matrix.xcode }}
         environment: ${{ github.event.pull_request.head.repo.fork && 'external' || 'internal' }}
-        runs-on: macos-26
+        runs-on: xcode-27
 
         env:
             xcodeproj: SimpleKeychain.xcodeproj
@@ -39,7 +39,7 @@ jobs:
               - { os: macOS, scheme: SimpleKeychain-macOS }
               - { os: tvOS, scheme: SimpleKeychain-tvOS }
             xcode: 
-              - '26.6'
+              - '27.2'
 
         steps:
             - name: Checkout
@@ -70,12 +70,12 @@ jobs:
 
     test-package:
         name: Test Swift package using Xcode ${{ matrix.xcode }}
-        runs-on: macos-26
+        runs-on: xcode-27
 
         strategy:
           matrix:
             xcode: 
-              - '26.6'
+              - '27.2'
 
         steps:
             - name: Checkout
