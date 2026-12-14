@@ -10,7 +10,7 @@ let package = Package(
             name: "SimpleKeychain",
             dependencies: [],
             path: "SimpleKeychain",
-            exclude: ["Info.plist"]),
+            exclude: ["Info.plist", "Version.swift"]),
         .testTarget(
             name: "SimpleKeychainTests",
             dependencies: [

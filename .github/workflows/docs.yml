@@ -1,0 +1,115 @@
+name: Documentation
+
+# Builds the versioned DocC site for the commit that is checked out and folds it into the gh-pages
+# branch (the DocsVersions tool handles retention, versions.json and the root redirect). Can be:
+#   - dispatched manually to publish the version in Version.swift from the selected branch. This
+#     deploys to the live site: a stable version replaces that version's folder and the site root,
+#     while a pre-release version only adds its own folder. Run it on master, or on a branch whose
+#     version is a pre-release;
+#   - called from release.yml after a successful release.
+on:
+  workflow_dispatch:
+  workflow_call:
+    inputs:
+      ref:
+        description: The commit to build the documentation from. Defaults to the triggering ref.
+        type: string
+        required: false
+
+# Serialize deployments so concurrent manual and release runs can't publish from stale snapshots
+# and overwrite each other's gh-pages updates.
+concurrency:
+  group: gh-pages-deploy
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  ruby: '3.3.1'
+  xcode: '27.2'
+
+jobs:
+  publish-docs:
+    name: Build and deploy versioned API documentation
+    runs-on: xcode-27
+    timeout-minutes: 30
+
+    permissions:
+      contents: write # peaceiris/actions-gh-pages pushes to the gh-pages branch
+
+    steps:
+      # Neither checkout pushes anything, so neither keeps the token on disk while the build runs
+      # third-party code (gems, Xcode tooling).
+      - name: Checkout source
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pin@v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Set up environment
+        uses: ./.github/actions/setup
+        with:
+          ruby: ${{ env.ruby }}
+          xcode: ${{ env.xcode }}
+
+      # Produces the freshly built static site into docs_build/ with a version-scoped hosting base
+      # path and, for a stable release, a second copy into docs_build_root/ with the bare base path.
+      - name: Build documentation
+        run: bundle exec fastlane build_docs
+
+      # Tell a first deploy (gh-pages does not exist yet) from a failed lookup. Treating a failure
+      # as "does not exist" would publish a fresh site over the existing versions.
+      - name: Check whether gh-pages exists
+        id: gh_pages_exists
+        run: |
+          status=0
+          git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1 || status=$?
+          case "$status" in
+            0) echo "exists=true" >> "$GITHUB_OUTPUT" ;;
+            2) echo "exists=false" >> "$GITHUB_OUTPUT" ;;
+            *)
+              echo "::error::Could not check whether gh-pages exists (git ls-remote exited with ${status})."
+              exit 1
+              ;;
+          esac
+
+      # Check out the current gh-pages content so the tool can fold the new version into the
+      # existing versioned layout. Skipped on the first deploy.
+      - name: Checkout existing gh-pages
+        if: steps.gh_pages_exists.outputs.exists == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pin@v7.0.1
+        with:
+          ref: gh-pages
+          path: gh-pages
+          persist-credentials: false
+
+      # Make sure the working directory exists (first deploy) and drop the nested .git left by the
+      # checkout so it isn't published into the branch.
+      - name: Prepare gh-pages working directory
+        run: |
+          mkdir -p gh-pages
+          rm -rf gh-pages/.git
+
+      # Folds docs_build/ into gh-pages/ as v<version>/, applies the retention policy, and
+      # regenerates versions.json, version-selector.js and the root redirect. A stable release also
+      # produces docs_build_root/, which is served at the site root; prereleases omit it and leave
+      # the root untouched.
+      - name: Update versioned documentation layout
+        run: |
+          ROOT_ARGS=()
+          if [ -d "$GITHUB_WORKSPACE/docs_build_root" ]; then
+            ROOT_ARGS=(--new-build-root "$GITHUB_WORKSPACE/docs_build_root")
+          fi
+          swift run --package-path scripts/DocsVersions DocsVersions \
+            --site-root "$GITHUB_WORKSPACE/gh-pages" \
+            --new-build "$GITHUB_WORKSPACE/docs_build" \
+            "${ROOT_ARGS[@]}"
+
+      - name: Deploy to GitHub Pages
+        uses: peaceiris/actions-gh-pages@84c30a85c19949d7eee79c4ff27748b70285e453 # pin@v4.0.0
+        with:
+          github_token: ${{ secrets.GITHUB_TOKEN }}
+          publish_branch: gh-pages
+          publish_dir: ./gh-pages
+          keep_files: false
