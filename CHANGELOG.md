@@ -1,5 +1,11 @@
 # Change Log
 
+## [1.4.0](https://github.com/auth0/SimpleKeychain/tree/1.4.0) (2026-12-14)
+[Full Changelog](https://github.com/auth0/SimpleKeychain/compare/1.3.0...1.4.0)
+
+**Changed**
+- chore: align minimum deployment targets and CI with Xcode 27.2 [\#381](https://github.com/auth0/SimpleKeychain/pull/381) ([NandanPrabhu](https://github.com/NandanPrabhu))
+
 ## [1.3.0](https://github.com/auth0/SimpleKeychain/tree/1.3.0) (2025-03-14)
 [Full Changelog](https://github.com/auth0/SimpleKeychain/compare/1.2.0...1.3.0)
 
