@@ -40,4 +40,5 @@ fastlane/screenshots/
 Package.resolved
 
 # DocC
+/docs/
 docs.archive/
