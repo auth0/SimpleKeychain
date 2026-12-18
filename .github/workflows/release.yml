@@ -1,0 +1,147 @@
+name: Release
+
+# Runs when a pull request from a release/* branch is merged into master. It tags the commit the
+# pull request produced with the version in SimpleKeychain/Version.swift and drafts a GitHub Release
+# from the pull request description. The draft is reviewed and published by hand from the Releases
+# page.
+#
+# If a run fails after the tag was pushed, delete the tag (git push --delete origin <version>)
+# before re-running it, because the job refuses to release a version that is already tagged.
+#
+# SwiftPM and Carthage resolve versions from git tags, so a version is installable as soon as its
+# tag is pushed, even while the GitHub Release is still a draft. To require an approval before the
+# tag is pushed, add required reviewers to the "release" environment (and leave its deployment
+# branches unrestricted: a pull_request run's ref is refs/pull/<n>/merge, not master).
+#
+# Once the release is tagged and drafted, the versioned API documentation is built and deployed to
+# the gh-pages branch by docs.yml.
+
+on:
+  pull_request:
+    types:
+      - closed
+    branches:
+      - master
+
+# Serialize releases so two merged release pull requests can't race between the tag check and the
+# publish steps.
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+permissions: {}
+
+env:
+  VERSION_FILE: SimpleKeychain/Version.swift
+
+jobs:
+  release:
+    name: Tag and draft GitHub Release
+    # Only a merged pull request from a release/* branch of this repository. The head repository
+    # check keeps a release/* branch on a fork from triggering a release.
+    if: >-
+      github.event.pull_request.merged == true &&
+      startsWith(github.event.pull_request.head.ref, 'release/') &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    environment: release
+    timeout-minutes: 10
+
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # pin@v7.0.1
+        with:
+          # The commit the pull request produced on the base branch, whichever merge method was used.
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
+
+      # Read the version from the single source of truth.
+      - name: Get version
+        id: version
+        run: |
+          version=$(awk -F'"' '/^[[:space:]]*let[[:space:]]+version[[:space:]]*=/ {print $2; exit}' "$VERSION_FILE")
+          if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Could not read a valid version from ${VERSION_FILE} (got '${version}')"
+            exit 1
+          fi
+          echo "version=${version}" >> "$GITHUB_OUTPUT"
+          # A SemVer pre-release has a hyphen (1.0.0-beta.1, 2.0.0-rc.1).
+          if [[ "$version" == *-* ]]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      # The release branch must name the version being tagged, so a stale or mistyped version file
+      # can't tag the wrong release.
+      - name: Check release branch matches the version
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+        run: |
+          if [[ "$HEAD_REF" != "release/${VERSION}" ]]; then
+            echo "::error::Branch '${HEAD_REF}' does not match release/${VERSION}. Aborting release."
+            exit 1
+          fi
+
+      # Abort if the tag already exists, to avoid re-publishing a release.
+      - name: Check tag does not already exist
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          status=0
+          git ls-remote --exit-code --tags origin "refs/tags/${VERSION}" >/dev/null 2>&1 || status=$?
+          if [[ "$status" -eq 0 ]]; then
+            echo "::error::Tag ${VERSION} already exists. Aborting release."
+            exit 1
+          elif [[ "$status" -ne 2 ]]; then
+            echo "::error::Could not check whether tag ${VERSION} exists (git ls-remote exited with ${status})."
+            exit 1
+          fi
+
+      - name: Create and push tag
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+          COMMIT: ${{ github.event.pull_request.merge_commit_sha }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "$VERSION" -m "$VERSION" "$COMMIT"
+          git push origin "refs/tags/${VERSION}"
+
+      # Create the release as a draft from the pushed tag. The notes are the release pull request
+      # description, or just the version when it has none.
+      - name: Draft GitHub Release
+        uses: auth0/sdk-actions/common/release-create@0a700ad53db5b362d58f547c7a73127e7ad85090 # pin@v0.2.0
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+          name: ${{ steps.version.outputs.version }}
+          tag: ${{ steps.version.outputs.version }}
+          commit: ${{ github.event.pull_request.merge_commit_sha }}
+          body: ${{ github.event.pull_request.body || steps.version.outputs.version }}
+          draft: 'true'
+          prerelease: ${{ steps.version.outputs.prerelease }}
+
+      - name: Summarize
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          {
+            echo "### Release ${VERSION} drafted"
+            echo
+            echo "Tag ${VERSION} was pushed and a draft GitHub Release was created from the release pull request. Review the draft and publish it from the Releases page."
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  # Build and deploy the versioned API documentation once the release is tagged. The build and
+  # deploy logic lives in docs.yml so it can also be dispatched manually against any branch.
+  publish-docs:
+    name: Publish documentation
+    needs: release
+    if: success()
+    uses: ./.github/workflows/docs.yml
+    with:
+      ref: ${{ github.event.pull_request.merge_commit_sha }}
+    permissions:
+      contents: write
