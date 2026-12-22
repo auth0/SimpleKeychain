@@ -64,6 +64,9 @@ on:
       PRODSEC_PYTHON_TOOLS_REPO:
         required: true
 
+# Least privilege by default (OpenSSF Scorecard: Token-Permissions). The job below sets what it needs.
+permissions: {}
+
 jobs:
   # ── Malware scan via ReversingLabs composite action ─────────────────────────
   rl-scan:
