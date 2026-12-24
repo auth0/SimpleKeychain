@@ -7,31 +7,44 @@ platform :ios do
     publish_release repository: 'SimpleKeychain'
   end
 
-  desc 'Generate API documentation'
-  lane :build_docs do
+  desc 'Generate versioned API documentation into a temporary build directory'
+  lane :build_docs do |options|
     target = 'SimpleKeychain'
-    docs_dir = 'docs'
+    # Name of the GitHub Pages site (https://auth0.github.io/<site>/) the documentation is served from.
+    site = 'SimpleKeychain'
     docs_archive = 'docs.archive'
-    redirect_file = <<~HEREDOC
-      <!DOCTYPE html>
-        <head>
-          <meta http-equiv="refresh" content="0; url=documentation/#{target.downcase}/" />
-        </head>
-        <body>
-          <a href="documentation/#{target.downcase}/">Redirect</a>
-        </body>
-      </html>
-    HEREDOC
+    # Output directory for the freshly built static site. The DocsVersions tool
+    # folds this into the versioned gh-pages layout (defaults to ./docs_build).
+    output_dir = options[:output_dir] || 'docs_build'
+    # Output for the root-served copy of a stable release. Built with the bare
+    # base path so the default docs serve from the site root (version-less URL).
+    output_root_dir = options[:output_root_dir] || 'docs_build_root'
     # Work from project root (defaults to /fastlane)
     Dir.chdir('..') do
-      # Clear existing docs, or create docs folder if it doesn't already exist
-      Dir.exist?(docs_dir) ? FileUtils.rm_r(docs_dir) : FileUtils.mkdir(docs_dir)
-      # Generate the .doccarchive
+      version_file = "#{target}/Version.swift"
+      version = File.read(version_file)[/let\s+version\s*=\s*"([^"]+)"/, 1]
+      UI.user_error!("Could not read version from #{version_file}") if version.nil?
+      base_path = "#{site}/v#{version}"
+      # A SemVer prerelease carries a hyphen (e.g. 1.3.0-beta.1); only stable
+      # releases are mirrored to the site root.
+      stable = !version.include?('-')
+      docc = "$(xcrun --find docc)"
+      archive = "#{docs_archive}/Build/Products/Release-iphoneos/#{target}.doccarchive"
+      # Clear any previous build output
+      FileUtils.rm_rf(output_dir)
+      FileUtils.rm_rf(output_root_dir)
+      # Generate the .doccarchive once; both transforms reuse it.
       sh "xcodebuild docbuild -scheme #{target}-iOS -configuration Release -destination 'generic/platform=iOS' -derivedDataPath #{docs_archive}"
-      # Generate the static site
-      sh "$(xcrun --find docc) process-archive transform-for-static-hosting #{docs_archive}/Build/Products/Release-iphoneos/#{target}.doccarchive --hosting-base-path #{target} --output-path #{docs_dir}"
-      # Write redirect file
-      File.write("#{docs_dir}/index.html", redirect_file)
+      # Generate the static site with a version-scoped hosting base path so each
+      # version folder is fully self-contained when served from gh-pages.
+      sh "#{docc} process-archive transform-for-static-hosting #{archive} --hosting-base-path #{base_path} --output-path #{output_dir}"
+      UI.success "Built docs for v#{version} into #{output_dir}/ (base path: /#{base_path}/)"
+      # For a stable release, also transform with the bare base path so the
+      # DocsVersions tool can serve this version directly at the site root.
+      if stable
+        sh "#{docc} process-archive transform-for-static-hosting #{archive} --hosting-base-path #{site} --output-path #{output_root_dir}"
+        UI.success "Built root copy for v#{version} into #{output_root_dir}/ (base path: /#{site}/)"
+      end
     end
   end
 end

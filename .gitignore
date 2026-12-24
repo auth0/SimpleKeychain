@@ -41,3 +41,5 @@ Package.resolved
 
 # DocC
 docs.archive/
+docs_build/
+docs_build_root/
