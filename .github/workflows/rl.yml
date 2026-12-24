@@ -64,6 +64,10 @@ on:
       PRODSEC_PYTHON_TOOLS_REPO:
         required: true
 
+# Read-only by default (OpenSSF Scorecard: Token-Permissions). The job below sets what it needs.
+permissions:
+  contents: read
+
 jobs:
   # ── Malware scan via ReversingLabs composite action ─────────────────────────
   rl-scan:
